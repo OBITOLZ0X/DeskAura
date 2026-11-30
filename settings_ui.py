@@ -9,9 +9,9 @@ from PySide6.QtCore import (QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt,
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QFileDialog, QFrame,
-    QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QScrollArea, QSlider, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QGridLayout, QHBoxLayout, QInputDialog, QLabel, QListWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSlider,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from theme import (
@@ -185,24 +185,34 @@ def make_slider_row(
     return box, slider, pill
 
 
-def make_segmented_options(options: list[tuple[str, str]], current: str, on_select) -> tuple[QWidget, dict[str, QPushButton]]:
+def make_segmented_options(
+    options: list[tuple[str, str]],
+    current: str,
+    on_select,
+    columns: int | None = None,
+) -> tuple[QWidget, dict[str, QPushButton]]:
+    """Exclusive buttons laid out in a grid so long option lists still fit narrow windows."""
     wrap = QWidget()
-    hl = QHBoxLayout(wrap)
-    hl.setContentsMargins(0, 0, 0, 0)
-    hl.setSpacing(8)
+    cols = columns or (2 if len(options) > 3 else max(1, len(options)))
+    gl = QGridLayout(wrap)
+    gl.setContentsMargins(0, 0, 0, 0)
+    gl.setHorizontalSpacing(8)
+    gl.setVerticalSpacing(6)
     grp = QButtonGroup(wrap)
     grp.setExclusive(True)
     buttons: dict[str, QPushButton] = {}
-    for key, label in options:
+    for idx, (key, label) in enumerate(options):
         btn = QPushButton(label)
         btn.setObjectName("SegBtn")
         btn.setCheckable(True)
         btn.setChecked(key == current)
         btn.setCursor(Qt.PointingHandCursor)
         grp.addButton(btn)
-        hl.addWidget(btn, 1)
+        gl.addWidget(btn, idx // cols, idx % cols)
         buttons[key] = btn
         btn.clicked.connect(lambda _=False, k=key: on_select(k))
+    for col in range(cols):
+        gl.setColumnStretch(col, 1)
     return wrap, buttons
 
 
@@ -222,8 +232,8 @@ class SettingsWindow(QWidget):
         self.setObjectName("SettingsRoot")
         self.setWindowTitle("DeskAura Settings")
         self.setWindowIcon(get_app_icon())
-        self.resize(830, 620)
-        self.setMinimumSize(700, 520)
+        self.resize(900, 660)
+        self.setMinimumSize(820, 560)
         apply_to_app(self.cfg.get("theme", "system"))
 
         root = QHBoxLayout(self)
@@ -297,6 +307,8 @@ class SettingsWindow(QWidget):
     def _wrap_scroll(self, content: QWidget) -> QScrollArea:
         sc = QScrollArea()
         sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sc.setWidget(content)
         return sc
 
@@ -318,6 +330,7 @@ class SettingsWindow(QWidget):
         t.setObjectName("PageTitle")
         s = QLabel(subtitle)
         s.setObjectName("PageSubtitle")
+        s.setWordWrap(True)
         lay.addWidget(t)
         lay.addWidget(s)
         return w, lay
@@ -627,8 +640,9 @@ class SettingsWindow(QWidget):
         self.apps_list.setSelectionMode(QAbstractItemView.SingleSelection)
         lay.addWidget(self.apps_list, 1)
 
-        row1 = QHBoxLayout()
-        row1.setSpacing(8)
+        row1 = QGridLayout()
+        row1.setHorizontalSpacing(8)
+        row1.setVerticalSpacing(8)
         b_add = QPushButton("+ Add App / File")
         b_add.setObjectName("ActionBtn")
         b_add.clicked.connect(self._add_app_file)
@@ -645,14 +659,6 @@ class SettingsWindow(QWidget):
         b_ren.setObjectName("GhostBtn")
         b_ren.clicked.connect(self._rename_item)
 
-        row1.addWidget(b_add)
-        row1.addWidget(b_dir)
-        row1.addWidget(b_ico)
-        row1.addWidget(b_ren)
-        row1.addStretch(1)
-
-        row2 = QHBoxLayout()
-        row2.setSpacing(8)
         b_up = QPushButton("Move Up")
         b_up.setObjectName("GhostBtn")
         b_up.clicked.connect(lambda: self._move_item(-1))
@@ -665,13 +671,17 @@ class SettingsWindow(QWidget):
         b_rm.setObjectName("DangerBtn")
         b_rm.clicked.connect(self._remove_item)
 
-        row2.addWidget(b_up)
-        row2.addWidget(b_dn)
-        row2.addStretch(1)
-        row2.addWidget(b_rm)
+        row1.addWidget(b_add, 0, 0)
+        row1.addWidget(b_dir, 0, 1)
+        row1.addWidget(b_ico, 1, 0)
+        row1.addWidget(b_ren, 1, 1)
+        row1.addWidget(b_up, 2, 0)
+        row1.addWidget(b_dn, 2, 1)
+        row1.addWidget(b_rm, 3, 0, 1, 2)
+        row1.setColumnStretch(0, 1)
+        row1.setColumnStretch(1, 1)
 
         lay.addLayout(row1)
-        lay.addLayout(row2)
         self.refresh_apps_list()
         return page
 
@@ -778,7 +788,9 @@ class SettingsWindow(QWidget):
         self.scripts_list.setMaximumHeight(165)
         l_scr.addWidget(self.scripts_list)
 
-        s_btns = QHBoxLayout()
+        s_btns = QGridLayout()
+        s_btns.setHorizontalSpacing(8)
+        s_btns.setVerticalSpacing(8)
         b_sadd = QPushButton("+ Add Script")
         b_sadd.setObjectName("ActionBtn")
         b_sadd.clicked.connect(self._add_startup_script)
@@ -795,16 +807,18 @@ class SettingsWindow(QWidget):
         b_srm.setObjectName("DangerBtn")
         b_srm.clicked.connect(self._remove_startup_script)
 
-        s_btns.addWidget(b_sadd)
-        s_btns.addWidget(b_stog)
-        s_btns.addWidget(b_srun)
-        s_btns.addStretch(1)
-        s_btns.addWidget(b_srm)
+        s_btns.addWidget(b_sadd, 0, 0)
+        s_btns.addWidget(b_srun, 0, 1)
+        s_btns.addWidget(b_stog, 1, 0)
+        s_btns.addWidget(b_srm, 1, 1)
+        s_btns.setColumnStretch(0, 1)
+        s_btns.setColumnStretch(1, 1)
         l_scr.addLayout(s_btns)
         lay.addWidget(c_scr)
 
         c_util, l_util = make_card("Maintenance")
-        u_row = QHBoxLayout()
+        u_row = QVBoxLayout()
+        u_row.setSpacing(8)
         b_cfg = QPushButton("Open Config Folder")
         b_cfg.setObjectName("GhostBtn")
         b_cfg.clicked.connect(self.open_config_requested.emit)
@@ -814,7 +828,6 @@ class SettingsWindow(QWidget):
         b_rst.clicked.connect(self._confirm_reset)
 
         u_row.addWidget(b_cfg)
-        u_row.addStretch(1)
         u_row.addWidget(b_rst)
         l_util.addLayout(u_row)
         lay.addWidget(c_util)
