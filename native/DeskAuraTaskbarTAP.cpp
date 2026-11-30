@@ -7,6 +7,10 @@
 #include <stdio.h>
 #include <wchar.h>
 
+// BSTR helpers (SysAllocString) live in oleaut32; COM task allocators in ole32.
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
+
 // {8E4B7F2A-3C1D-4E9A-9B01-7D2F4A1C8801}
 static const GUID CLSID_DeskAuraTAP = {
     0x8E4B7F2A, 0x3C1D, 0x4E9A, {0x9B, 0x01, 0x7D, 0x2F, 0x4A, 0x1C, 0x88, 0x01}
