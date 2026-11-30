@@ -16,6 +16,7 @@
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="PySide6" src="https://img.shields.io/badge/GUI-PySide6-41CD52?style=flat-square&logo=qt&logoColor=white">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
+  <a href="https://github.com/OBITOLZ0X/DeskAura/actions/workflows/release.yml"><img alt="Build" src="https://github.com/OBITOLZ0X/DeskAura/actions/workflows/release.yml/badge.svg"></a>
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square">
 </p>
 
@@ -77,7 +78,7 @@ Grab the latest **portable** build from the [Releases page](https://github.com/O
 
 | Package | Size | Notes |
 |---|---|---|
-| `DeskAura-v2.1.x-windows-x64.zip` | ~80 MB | Portable. No installer, no Python required. |
+| `DeskAura-v2.1.x-windows-x64.zip` | ~49 MB | Portable. No installer, no Python required. |
 
 1. Download and extract the ZIP anywhere (for example `C:\Program Files\DeskAura`).
 2. Run **`DeskAura.exe`**.
