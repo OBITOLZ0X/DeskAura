@@ -1,15 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for DeskAura.
 
-Build the native taskbar TAP DLL first (see native/build.bat), then run:
-    pyinstaller --noconfirm DeskAura.spec
-"""
 
 a = Analysis(
     ['deskaura.py'],
     pathex=[],
-    binaries=[('DeskAuraTaskbarTAP.dll', '.')] if __import__('os').path.exists('DeskAuraTaskbarTAP.dll') else [],
-    datas=[('assets/deskaura.ico', 'assets')],
+    binaries=[('DeskAuraTaskbarTAP.dll', '.')],
+    datas=[('deskaura.ico', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -36,7 +32,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['assets/deskaura.ico'],
+    icon=['deskaura.ico'],
 )
 coll = COLLECT(
     exe,

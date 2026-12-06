@@ -410,6 +410,20 @@ QScrollArea {
     border: none;
     background: transparent;
 }
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+QMessageBox, QDialog {
+    background-color: $root_bg;
+    color: $root_fg;
+}
+QLineEdit {
+    background-color: $seg_bg;
+    color: $root_fg;
+    border: 1px solid $border_strong;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
 QScrollBar:vertical {
     width: 8px;
     background: transparent;
@@ -429,8 +443,7 @@ QMenu {
     background-color: $card_bg;
     color: $root_fg;
     border: 1px solid $border_strong;
-    border-radius: 10px;
-    padding: 6px;
+    padding: 5px;
 }
 QMenu::item {
     padding: 7px 26px 7px 12px;
@@ -479,6 +492,7 @@ def apply_to_app(pref: str | None = None) -> str:
     name = set_active(pref) if pref is not None else _active
     app = QApplication.instance()
     if app is not None:
+        app.setStyle("Fusion")
         app.setPalette(ui_palette())
         app.setStyleSheet(stylesheet())
     return name

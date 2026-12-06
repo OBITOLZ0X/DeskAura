@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QAction, QColor, QCursor, QFont, QFontMetrics, QPainter, QPalette, QPen
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFileIconProvider, QMenu, QSystemTrayIcon, QWidget,
@@ -21,11 +21,12 @@ from PySide6.QtWidgets import (
 from settings_ui import SettingsWindow, shape_icon_pixmap
 import theme
 from win_helpers import (
-    APP_NAME, MA_NOACTIVATE, OLD_APP_NAME, WM_MOUSEACTIVATE,
+    APP_NAME, HWND_BOTTOM, MA_NOACTIVATE, OLD_APP_NAME, SWP_NOZORDER,
+    WINDOWPOS, WM_MOUSEACTIVATE, WM_WINDOWPOSCHANGING,
     apply_taskbar_style, apply_window_layer, autostart_enabled,
-    cleanup_old_startup_entry, extract_item_icon, get_app_icon, launch_target,
-    restore_taskbar_default, set_autostart, set_process_app_id,
-    startup_command, sync_desktop_zorder,
+    cleanup_old_startup_entry, extract_item_icon, get_app_icon,
+    has_open_app_windows, launch_target, restore_taskbar_default,
+    set_autostart, set_process_app_id, startup_command, sync_desktop_zorder,
 )
 
 CFG_DIR = Path(os.getenv("APPDATA", Path.home())) / APP_NAME
@@ -232,10 +233,15 @@ class Dock(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
-        # Keep desktop Z-order intact (survives Win+D / Show Desktop button) & taskbar translucent
+        # Keep desktop Z-order intact (survives Win+D / Show Desktop button)
         self.win_sync_timer = QTimer(self)
         self.win_sync_timer.timeout.connect(self._sync_windows_shell)
-        self.win_sync_timer.start(120)
+        self.win_sync_timer.start(220)
+
+        # Gentle taskbar refresh timer (prevents DWM flicker / top black glitches)
+        self.tb_sync_timer = QTimer(self)
+        self.tb_sync_timer.timeout.connect(lambda: apply_taskbar_style(self.cfg))
+        self.tb_sync_timer.start(1500)
 
         # Follow the Windows light/dark preference when theme == "system"
         theme.set_active(self.cfg.get("theme", "system"))
@@ -256,7 +262,6 @@ class Dock(QWidget):
     def _sync_windows_shell(self):
         if self.cfg.get("layer_mode", "desktop") == "desktop" and self.isVisible():
             sync_desktop_zorder(int(self.winId()))
-        apply_taskbar_style(self.cfg)
 
     def _is_vertical(self) -> bool:
         return self.cfg.get("position") in ("left", "right")
@@ -295,7 +300,12 @@ class Dock(QWidget):
         if sys.platform == "win32" and event_type == b"windows_generic_MSG":
             if self.cfg.get("layer_mode", "desktop") == "desktop":
                 msg = ctypes.wintypes.MSG.from_address(int(message))
-                if msg.message == WM_MOUSEACTIVATE:
+                if msg.message == WM_WINDOWPOSCHANGING:
+                    if has_open_app_windows(int(self.winId())):
+                        wp = ctypes.cast(msg.lParam, ctypes.POINTER(WINDOWPOS)).contents
+                        wp.hwndInsertAfter = HWND_BOTTOM
+                        wp.flags &= ~SWP_NOZORDER
+                elif msg.message == WM_MOUSEACTIVATE:
                     return True, MA_NOACTIVATE
         return super().nativeEvent(event_type, message)
 
@@ -440,6 +450,13 @@ class Dock(QWidget):
         ):
             self.tooltip.hide()
             return
+        if sys.platform == "win32" and self.cfg.get("layer_mode", "desktop") == "desktop":
+            pt = ctypes.wintypes.POINT()
+            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+            under = ctypes.windll.user32.WindowFromPoint(pt)
+            if under and under != int(self.winId()):
+                self.tooltip.hide()
+                return
         local_r = self.rects[self.hover_idx]
         tl = self.mapToGlobal(local_r.topLeft().toPoint())
         global_r = QRectF(tl.x(), tl.y(), local_r.width(), local_r.height())
@@ -687,7 +704,6 @@ def main():
     save_cfg(cfg)
     theme.apply_to_app(cfg.get("theme", "system"))
     apply_taskbar_style(cfg)
-    app.aboutToQuit.connect(restore_taskbar_default)
 
     settings_win: list[SettingsWindow | None] = [None]
     last_layer = [cfg.get("layer_mode", "desktop")]
@@ -739,6 +755,14 @@ def main():
 
     dock = Dock(cfg, open_settings, sync_settings, app.quit)
     dock.show()
+
+    def _on_quit():
+        dock.win_sync_timer.stop()
+        dock.tb_sync_timer.stop()
+        dock.tooltip.hide()
+        restore_taskbar_default()
+
+    app.aboutToQuit.connect(_on_quit)
 
     server = QLocalServer(app)
     QLocalServer.removeServer(IPC_NAME)

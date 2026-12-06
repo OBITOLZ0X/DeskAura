@@ -44,6 +44,7 @@ SWP_NOACTIVATE = 0x0010
 SW_SHOWNOACTIVATE = 4
 WM_SETICON = 0x0080
 WM_MOUSEACTIVATE = 0x0021
+WM_WINDOWPOSCHANGING = 0x0046
 ICON_SMALL = 0
 ICON_BIG = 1
 IMAGE_ICON = 1
@@ -64,6 +65,18 @@ ACCENT_ENABLE_GRADIENT = 1
 ACCENT_ENABLE_TRANSPARENTGRADIENT = 2
 ACCENT_ENABLE_BLURBEHIND = 3
 ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
+
+
+class WINDOWPOS(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", w.HWND),
+        ("hwndInsertAfter", w.HWND),
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("cx", ctypes.c_int),
+        ("cy", ctypes.c_int),
+        ("flags", ctypes.c_uint),
+    ]
 
 
 class ACCENT_POLICY(ctypes.Structure):
@@ -429,10 +442,58 @@ def find_desktop_host() -> int:
     return found[0] or progman or 0
 
 
+def _is_window_cloaked(hwnd: int) -> bool:
+    try:
+        cloaked = ctypes.c_int(0)
+        hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            w.HWND(hwnd), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+        )
+        return hr == 0 and cloaked.value != 0
+    except Exception:
+        return False
+
+
+def has_open_app_windows(exclude_hwnd: int = 0) -> bool:
+    """Return True if any normal non-minimized, non-cloaked application window is visible."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    found = [False]
+    ignore_classes = {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow", "Windows.UI.Core.CoreWindow",
+    }
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def _cb(hwnd, _):
+        if hwnd == exclude_hwnd:
+            return True
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        if ex & WS_EX_TOOLWINDOW:
+            return True
+        if _is_window_cloaked(hwnd):
+            return True
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, buf, 64)
+        if buf.value in ignore_classes:
+            return True
+        rc = w.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            if (rc.right - rc.left) > 20 and (rc.bottom - rc.top) > 20:
+                found[0] = True
+                return False
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return found[0]
+
+
 def sync_desktop_zorder(dock_hwnd: int):
     """
-    Keep the dock immediately ABOVE the desktop wallpaper/icons (even when Show Desktop
-    or Win+D raises WorkerW/Progman), while staying BELOW all open application windows.
+    Keep the dock strictly behind all open app windows when apps are open,
+    and above the desktop wallpaper/icons when Show Desktop / Win+D is active.
     """
     if sys.platform != "win32" or not dock_hwnd:
         return
@@ -440,28 +501,25 @@ def sync_desktop_zorder(dock_hwnd: int):
     if user32.IsIconic(dock_hwnd):
         user32.ShowWindow(dock_hwnd, SW_SHOWNOACTIVATE)
 
+    if has_open_app_windows(dock_hwnd):
+        user32.SetWindowPos(
+            dock_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        )
+        return
+
     desktop = find_desktop_host()
     if not desktop:
-        user32.SetWindowPos(dock_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        user32.SetWindowPos(
+            dock_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        )
         return
 
-    # Walk immediately above desktop; if dock is already right above desktop, nothing to do
-    prev = user32.GetWindow(desktop, GW_HWNDPREV)
-    if prev == dock_hwnd:
+    if user32.GetWindow(desktop, GW_HWNDPREV) == dock_hwnd:
         return
 
-    # Skip dock_hwnd itself if walking; stop at first non-topmost window above desktop
-    target = prev
-    while target and (target == dock_hwnd):
-        target = user32.GetWindow(target, GW_HWNDPREV)
-
-    if not target or (user32.GetWindowLongPtrW(target, GWL_EXSTYLE) & WS_EX_TOPMOST):
-        # Desktop is at the top of the non-topmost band (Show Desktop is active!)
-        insert_after = HWND_TOP
-    else:
-        insert_after = target
-
-    user32.SetWindowPos(dock_hwnd, insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    user32.SetWindowPos(
+        dock_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+    )
 
 
 def apply_window_layer(hwnd: int, layer_mode: str):
@@ -669,6 +727,7 @@ def apply_taskbar_style(cfg: dict):
 def restore_taskbar_default():
     if sys.platform != "win32":
         return
+    _inject_taskbar_tap({"tb_enabled": False, "tb_mode": "normal", "tb_opacity": 0, "tb_color": "#000000"})
     for h in _taskbar_hwnds():
         _set_window_accent(h, ACCENT_DISABLED, 0, 0)
 
