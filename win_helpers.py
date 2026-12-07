@@ -493,7 +493,7 @@ def has_open_app_windows(exclude_hwnd: int = 0) -> bool:
 def sync_desktop_zorder(dock_hwnd: int):
     """
     Keep the dock immediately ABOVE the desktop wallpaper/icons (never behind Progman/WorkerW),
-    and strictly BELOW all visible open application windows.
+    even when clicking on an empty area of the desktop, while staying BELOW all visible open app windows.
     """
     if sys.platform != "win32" or not dock_hwnd:
         return
@@ -505,16 +505,23 @@ def sync_desktop_zorder(dock_hwnd: int):
     if not desktop:
         return
 
-    # Walk upward from desktop_hwnd to find the lowest visible non-topmost app window
+    skip_classes = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+    # Walk upward from desktop_hwnd to find the lowest visible, non-minimized, non-cloaked app window
     target = user32.GetWindow(desktop, GW_HWNDPREV)
     while target:
-        if target != dock_hwnd and user32.IsWindowVisible(target):
+        if target != dock_hwnd and user32.IsWindowVisible(target) and not user32.IsIconic(target):
             ex = user32.GetWindowLongPtrW(target, GWL_EXSTYLE)
-            if not (ex & WS_EX_TOPMOST):
-                break
+            if not (ex & WS_EX_TOPMOST) and not _is_window_cloaked(target):
+                buf = ctypes.create_unicode_buffer(64)
+                user32.GetClassNameW(target, buf, 64)
+                if buf.value not in skip_classes:
+                    rc = w.RECT()
+                    if user32.GetWindowRect(target, ctypes.byref(rc)):
+                        if (rc.right - rc.left) > 20 and (rc.bottom - rc.top) > 20:
+                            break
         target = user32.GetWindow(target, GW_HWNDPREV)
 
-    # Already directly below `target` (or at top of non-topmost band if target == 0)
     if target:
         if user32.GetWindow(desktop, GW_HWNDPREV) == dock_hwnd and user32.GetWindow(dock_hwnd, GW_HWNDPREV) == target:
             return
@@ -612,6 +619,8 @@ _CLSID_DESKAURA_TAP = _GUID(
     0x8E4B7F2A, 0x3C1D, 0x4E9A, (ctypes.c_ubyte * 8)(0x9B, 0x01, 0x7D, 0x2F, 0x4A, 0x1C, 0x88, 0x02)
 )
 _last_tap_state = None
+import threading
+_tap_lock = threading.Lock()
 
 
 def _color_to_aarrggbb(hex_rgb: str, alpha_pct: int) -> str:
@@ -627,77 +636,81 @@ def _inject_taskbar_tap(cfg: dict):
     global _last_tap_state
     if sys.platform != "win32" or not TAP_DLL.exists():
         return
+    with _tap_lock:
+        enabled = bool(cfg.get("tb_enabled", True))
+        mode = cfg.get("tb_mode", "clear")
+        alpha_pct = int(cfg.get("tb_opacity", 0))
+        color_hex = cfg.get("tb_color", "#000000")
+        state_key = (enabled, mode, alpha_pct, color_hex)
+        if state_key == _last_tap_state:
+            return
+        _last_tap_state = state_key
 
-    enabled = bool(cfg.get("tb_enabled", True))
-    mode = cfg.get("tb_mode", "clear")
-    alpha_pct = int(cfg.get("tb_opacity", 0))
-    color_hex = cfg.get("tb_color", "#000000")
-    state_key = (enabled, mode, alpha_pct, color_hex)
-    if state_key == _last_tap_state:
-        return
-    _last_tap_state = state_key
+        state_file = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "tb_state.txt"
+        try:
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            xaml_color = "#00000000" if mode in ("clear", "acrylic", "blur") else _color_to_aarrggbb(color_hex, alpha_pct)
+            state_file.write_text(f"{1 if enabled else 0} {xaml_color}\n", encoding="utf-8")
+        except Exception:
+            pass
 
-    # Write desired XAML brush color for the TAP DLL (#AARRGGBB)
-    state_file = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "tb_state.txt"
-    try:
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        xaml_color = "#00000000" if mode in ("clear", "acrylic", "blur") else _color_to_aarrggbb(color_hex, alpha_pct)
-        state_file.write_text(f"{1 if enabled else 0} {xaml_color}\n", encoding="utf-8")
-    except Exception:
-        pass
+        hwnds = _taskbar_hwnds()
+        if not hwnds:
+            return
+        pid = w.DWORD(0)
+        ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnds[0]), ctypes.byref(pid))
+        if not pid.value:
+            return
 
-    hwnds = _taskbar_hwnds()
-    if not hwnds:
-        return
-    pid = w.DWORD(0)
-    ctypes.windll.user32.GetWindowThreadProcessId(w.HWND(hwnds[0]), ctypes.byref(pid))
-    if not pid.value:
-        return
+        try:
+            ctypes.windll.ole32.CoInitialize(None)
+            xaml_dll = ctypes.WinDLL("Windows.UI.Xaml.dll")
+            init_tap = xaml_dll.InitializeXamlDiagnosticsEx
+            init_tap.argtypes = [
+                w.LPCWSTR,
+                w.DWORD,
+                w.LPCWSTR,
+                w.LPCWSTR,
+                ctypes.POINTER(_GUID),
+                w.LPCWSTR,
+            ]
+            init_tap.restype = ctypes.c_long
+        except Exception:
+            return
 
-    try:
-        xaml_dll = ctypes.WinDLL("Windows.UI.Xaml.dll")
-        init_tap = xaml_dll.InitializeXamlDiagnosticsEx
-        init_tap.argtypes = [
-            w.LPCWSTR,
-            w.DWORD,
-            w.LPCWSTR,
-            w.LPCWSTR,
-            ctypes.POINTER(_GUID),
-            w.LPCWSTR,
-        ]
-        init_tap.restype = ctypes.c_long
-    except Exception:
-        return
-
-    dll_path = str(TAP_DLL)
-    try:
-        local_tap = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "DeskAuraTaskbarTAP_v2.dll"
-        local_tap.parent.mkdir(parents=True, exist_ok=True)
-        import shutil
-        if not local_tap.exists() or local_tap.stat().st_size != TAP_DLL.stat().st_size:
-            shutil.copy2(TAP_DLL, local_tap)
-        dll_path = str(local_tap)
-    except Exception:
-        pass
-    for idx in range(1, 20):
-        hr = init_tap(
-            f"VisualDiagConnection{idx}",
-            pid.value,
-            "",
-            dll_path,
-            ctypes.byref(_CLSID_DESKAURA_TAP),
-            "",
-        )
-        if hr == 0:
-            break
+        dll_path = str(TAP_DLL)
+        try:
+            local_tap = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "DeskAuraTaskbarTAP_v2.dll"
+            local_tap.parent.mkdir(parents=True, exist_ok=True)
+            import shutil
+            if not local_tap.exists() or local_tap.stat().st_size != TAP_DLL.stat().st_size:
+                shutil.copy2(TAP_DLL, local_tap)
+            dll_path = str(local_tap)
+        except Exception:
+            pass
+        for idx in range(1, 20):
+            hr = init_tap(
+                f"VisualDiagConnection{idx}",
+                pid.value,
+                "",
+                dll_path,
+                ctypes.byref(_CLSID_DESKAURA_TAP),
+                "",
+            )
+            if hr == 0:
+                break
 
 
-def apply_taskbar_style(cfg: dict):
+def apply_taskbar_style(cfg: dict, async_tap: bool = True):
     """Apply standalone Windows 10/11 taskbar transparency/blur/tint."""
     if sys.platform != "win32":
         return
 
-    _inject_taskbar_tap(cfg)
+    if async_tap:
+        import threading
+        threading.Thread(target=_inject_taskbar_tap, args=(dict(cfg),), daemon=True).start()
+    else:
+        _inject_taskbar_tap(cfg)
 
     hwnds = _taskbar_hwnds()
     if not hwnds:

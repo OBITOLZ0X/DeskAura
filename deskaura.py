@@ -236,10 +236,10 @@ class Dock(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
-        # Keep desktop Z-order intact (survives Win+D / Show Desktop button)
+        # Keep desktop Z-order intact even when clicking desktop or pressing Win+D
         self.win_sync_timer = QTimer(self)
         self.win_sync_timer.timeout.connect(self._sync_windows_shell)
-        self.win_sync_timer.start(220)
+        self.win_sync_timer.start(60)
 
         # Gentle taskbar refresh timer (prevents DWM flicker / top black glitches)
         self.tb_sync_timer = QTimer(self)
@@ -717,7 +717,8 @@ def main():
     cfg = load_cfg()
     save_cfg(cfg)
     theme.apply_to_app(cfg.get("theme", "system"))
-    apply_taskbar_style(cfg)
+    # Start taskbar transparency asynchronously right away without blocking Dock startup
+    apply_taskbar_style(cfg, async_tap=True)
 
     settings_win: list[SettingsWindow | None] = [None]
     last_layer = [cfg.get("layer_mode", "desktop")]
