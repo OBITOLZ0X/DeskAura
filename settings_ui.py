@@ -342,6 +342,23 @@ class SettingsWindow(QWidget):
             "Control where the dock floats and keep it visible on the desktop even on Show Desktop.",
         )
 
+        c_vis, l_vis = make_card("Desktop Dock", "Enable or disable the floating dock, or hide its empty placeholder.")
+        r_dock_on, self._dock_en_sw = make_toggle_row(
+            "Enable Desktop Dock",
+            "Show the floating app dock on your desktop. Turn off to use DeskAura for Taskbar transparency only.",
+            bool(self.cfg.get("dock_enabled", True)),
+            lambda v: self._set_cfg("dock_enabled", v),
+        )
+        r_empty_on, self._empty_sw = make_toggle_row(
+            "Show Empty Placeholder",
+            "Show 'DeskAura • Drop apps here' pill when no apps are added to the dock.",
+            bool(self.cfg.get("show_empty_hint", True)),
+            lambda v: self._set_cfg("show_empty_hint", v),
+        )
+        l_vis.addWidget(r_dock_on)
+        l_vis.addWidget(r_empty_on)
+        lay.addWidget(c_vis)
+
         c_layer, l_layer = make_card(
             "Window Layer",
             "Desktop Only keeps the dock on the desktop (survives Show Desktop / Win+D) below open apps.",
@@ -891,6 +908,14 @@ class SettingsWindow(QWidget):
             self.reset_requested.emit()
 
     def sync_from_cfg(self):
+        if hasattr(self, "_dock_en_sw"):
+            self._dock_en_sw.blockSignals(True)
+            self._dock_en_sw.setChecked(bool(self.cfg.get("dock_enabled", True)))
+            self._dock_en_sw.blockSignals(False)
+        if hasattr(self, "_empty_sw"):
+            self._empty_sw.blockSignals(True)
+            self._empty_sw.setChecked(bool(self.cfg.get("show_empty_hint", True)))
+            self._empty_sw.blockSignals(False)
         if hasattr(self, "_auto_sw"):
             self._auto_sw.blockSignals(True)
             self._auto_sw.setChecked(autostart_enabled())

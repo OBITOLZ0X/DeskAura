@@ -37,6 +37,8 @@ IPC_NAME = "DeskAura_SingleInstance_IPC"
 DEFAULTS = {
     "items": [],
     "startup_scripts": [],
+    "dock_enabled": True,
+    "show_empty_hint": True,
     "icon_size": 48,
     "icon_roundness": 26,
     "icon_tile": "none",       # none | dark | light | frost
@@ -321,6 +323,19 @@ class Dock(QWidget):
             self.pixmaps.append(shape_icon_pixmap(raw_pm, rnd, tile, 256))
         self.scales = [1.0] * len(self.pixmaps)
         self.reposition()
+        self.apply_visibility()
+
+    def apply_visibility(self):
+        enabled = bool(self.cfg.get("dock_enabled", True))
+        has_items = len(self.cfg.get("items", [])) > 0
+        show_empty = bool(self.cfg.get("show_empty_hint", True))
+        if enabled and (has_items or show_empty):
+            if not self.isVisible():
+                self.show()
+        else:
+            self.tooltip.hide()
+            if self.isVisible():
+                self.hide()
 
     def reposition(self):
         base = int(self.cfg["icon_size"])
@@ -387,6 +402,7 @@ class Dock(QWidget):
         if layer_changed:
             self._apply_window_flags()
         self.reposition()
+        self.apply_visibility()
         self.update()
 
     def _rest_centers(self) -> list[float]:
@@ -773,7 +789,7 @@ def main():
         QTimer.singleShot(250, app.quit)
 
     dock = Dock(cfg, open_settings, sync_settings, quit_app)
-    dock.show()
+    dock.apply_visibility()
     QTimer.singleShot(100, dock._sync_windows_shell)
 
     app.aboutToQuit.connect(quit_app)
@@ -830,6 +846,9 @@ def main():
         lock_act.blockSignals(True)
         lock_act.setChecked(bool(cfg.get("lock_position", False)))
         lock_act.blockSignals(False)
+        dock_act.blockSignals(True)
+        dock_act.setChecked(bool(cfg.get("dock_enabled", True)))
+        dock_act.blockSignals(False)
         tb_act.blockSignals(True)
         tb_act.setChecked(bool(cfg.get("tb_enabled", True)))
         tb_act.blockSignals(False)
@@ -846,6 +865,10 @@ def main():
     menu.addAction("Add startup script...", add_script)
 
     menu.addSeparator()
+    dock_act = QAction("Enable Desktop Dock", menu, checkable=True)
+    dock_act.toggled.connect(lambda on: (cfg.update(dock_enabled=on), save_cfg(cfg), dock.apply_visibility(), sync_settings()))
+    menu.addAction(dock_act)
+
     tb_act = QAction("Transparent Windows Taskbar", menu, checkable=True)
     tb_act.toggled.connect(lambda on: (cfg.update(tb_enabled=on), save_cfg(cfg), apply_taskbar_style(cfg)))
     menu.addAction(tb_act)
