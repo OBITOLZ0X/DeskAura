@@ -303,12 +303,7 @@ class Dock(QWidget):
         if sys.platform == "win32" and event_type == b"windows_generic_MSG":
             if self.cfg.get("layer_mode", "desktop") == "desktop":
                 msg = ctypes.wintypes.MSG.from_address(int(message))
-                if msg.message == WM_WINDOWPOSCHANGING:
-                    if self._apps_open:
-                        wp = ctypes.cast(msg.lParam, ctypes.POINTER(WINDOWPOS)).contents
-                        wp.hwndInsertAfter = HWND_BOTTOM
-                        wp.flags &= ~SWP_NOZORDER
-                elif msg.message == WM_MOUSEACTIVATE:
+                if msg.message == WM_MOUSEACTIVATE:
                     return True, MA_NOACTIVATE
         return super().nativeEvent(event_type, message)
 
@@ -779,6 +774,7 @@ def main():
 
     dock = Dock(cfg, open_settings, sync_settings, quit_app)
     dock.show()
+    QTimer.singleShot(100, dock._sync_windows_shell)
 
     app.aboutToQuit.connect(quit_app)
 

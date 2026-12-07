@@ -492,8 +492,8 @@ def has_open_app_windows(exclude_hwnd: int = 0) -> bool:
 
 def sync_desktop_zorder(dock_hwnd: int):
     """
-    Keep the dock strictly behind all open app windows when apps are open,
-    and above the desktop wallpaper/icons when Show Desktop / Win+D is active.
+    Keep the dock immediately ABOVE the desktop wallpaper/icons (never behind Progman/WorkerW),
+    and strictly BELOW all visible open application windows.
     """
     if sys.platform != "win32" or not dock_hwnd:
         return
@@ -501,24 +501,31 @@ def sync_desktop_zorder(dock_hwnd: int):
     if user32.IsIconic(dock_hwnd):
         user32.ShowWindow(dock_hwnd, SW_SHOWNOACTIVATE)
 
-    if has_open_app_windows(dock_hwnd):
-        user32.SetWindowPos(
-            dock_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-        )
-        return
-
     desktop = find_desktop_host()
     if not desktop:
-        user32.SetWindowPos(
-            dock_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-        )
         return
 
-    if user32.GetWindow(desktop, GW_HWNDPREV) == dock_hwnd:
-        return
+    # Walk upward from desktop_hwnd to find the lowest visible non-topmost app window
+    target = user32.GetWindow(desktop, GW_HWNDPREV)
+    while target:
+        if target != dock_hwnd and user32.IsWindowVisible(target):
+            ex = user32.GetWindowLongPtrW(target, GWL_EXSTYLE)
+            if not (ex & WS_EX_TOPMOST):
+                break
+        target = user32.GetWindow(target, GW_HWNDPREV)
+
+    # Already directly below `target` (or at top of non-topmost band if target == 0)
+    if target:
+        if user32.GetWindow(desktop, GW_HWNDPREV) == dock_hwnd and user32.GetWindow(dock_hwnd, GW_HWNDPREV) == target:
+            return
+        insert_after = target
+    else:
+        if user32.GetWindow(desktop, GW_HWNDPREV) == dock_hwnd:
+            return
+        insert_after = HWND_TOP
 
     user32.SetWindowPos(
-        dock_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        dock_hwnd, insert_after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
     )
 
 
