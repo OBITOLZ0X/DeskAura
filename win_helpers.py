@@ -609,7 +609,7 @@ def _color_to_abgr(hex_rgb: str, alpha_pct: int) -> int:
 
 TAP_DLL = APP_DIR / "DeskAuraTaskbarTAP.dll"
 _CLSID_DESKAURA_TAP = _GUID(
-    0x8E4B7F2A, 0x3C1D, 0x4E9A, (ctypes.c_ubyte * 8)(0x9B, 0x01, 0x7D, 0x2F, 0x4A, 0x1C, 0x88, 0x01)
+    0x8E4B7F2A, 0x3C1D, 0x4E9A, (ctypes.c_ubyte * 8)(0x9B, 0x01, 0x7D, 0x2F, 0x4A, 0x1C, 0x88, 0x02)
 )
 _last_tap_state = None
 
@@ -671,7 +671,7 @@ def _inject_taskbar_tap(cfg: dict):
 
     dll_path = str(TAP_DLL)
     try:
-        local_tap = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "DeskAuraTaskbarTAP.dll"
+        local_tap = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "DeskAuraTaskbarTAP_v2.dll"
         local_tap.parent.mkdir(parents=True, exist_ok=True)
         import shutil
         if not local_tap.exists() or local_tap.stat().st_size != TAP_DLL.stat().st_size:
@@ -740,18 +740,29 @@ def apply_taskbar_style(cfg: dict):
         _set_window_accent(h, state, flags, abgr)
 
 
+def _system_is_light_theme() -> bool:
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as k:
+            val, _ = winreg.QueryValueEx(k, "SystemUsesLightTheme")
+            return int(val) == 1
+    except Exception:
+        return False
+
+
 def restore_taskbar_default():
     global _last_tap_state
     if sys.platform != "win32":
         return
     _last_tap_state = None
     _inject_taskbar_tap({"tb_enabled": False, "tb_mode": "normal", "tb_opacity": 0, "tb_color": "#000000"})
-    user32 = ctypes.windll.user32
+    # Apply native Windows 11 acrylic tint so taskbar never turns solid black
+    tint = 0xD9F3F3F3 if _system_is_light_theme() else 0xD91E1E1E
     for h in _taskbar_hwnds():
-        _set_window_accent(h, ACCENT_DISABLED, 0, 0)
-        # Prompt Shell_TrayWnd to re-evaluate its native ThemeResource taskbar brush
-        user32.SendNotifyMessageW(w.HWND(h), 0x031A, 0, 0)  # WM_THEMECHANGED
-        user32.RedrawWindow(w.HWND(h), None, None, 0x0001 | 0x0004 | 0x0100)  # RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW
+        _set_window_accent(h, ACCENT_ENABLE_ACRYLICBLURBEHIND, 2, tint)
 
 
 # ---------- Startup & Task Manager Sync ----------

@@ -1,4 +1,4 @@
-// DeskAuraTaskbarTAP.cpp - Safe Windows 11 XAML Diagnostics TAP using IUIElement::put_Opacity.
+// DeskAuraTaskbarTAP.cpp - Windows 11 XAML Diagnostics TAP for taskbar transparency & clean restore.
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -7,16 +7,13 @@
 #include <stdio.h>
 #include <wchar.h>
 
-// {8E4B7F2A-3C1D-4E9A-9B01-7D2F4A1C8801}
+// {8E4B7F2A-3C1D-4E9A-9B01-7D2F4A1C8802}
 static const GUID CLSID_DeskAuraTAP = {
-    0x8E4B7F2A, 0x3C1D, 0x4E9A, {0x9B, 0x01, 0x7D, 0x2F, 0x4A, 0x1C, 0x88, 0x01}
+    0x8E4B7F2A, 0x3C1D, 0x4E9A, {0x9B, 0x01, 0x7D, 0x2F, 0x4A, 0x1C, 0x88, 0x02}
 };
 
 static const GUID IID_IObjectWithSite_ = {
     0xFC4801A3, 0x2BA9, 0x11CF, {0xA2, 0x29, 0x00, 0xAA, 0x00, 0x3D, 0x73, 0x52}
-};
-static const GUID IID_IXamlDiagnostics_ = {
-    0x18C9E2B6, 0x3F43, 0x4116, {0x9F, 0x2B, 0xFF, 0x93, 0x5D, 0x77, 0x70, 0xD7}
 };
 static const GUID IID_IVisualTreeService_ = {
     0xA593B11A, 0xD17F, 0x48BB, {0x8F, 0x66, 0x83, 0x91, 0x07, 0x31, 0xC8, 0xA5}
@@ -27,15 +24,16 @@ static const GUID IID_IVisualTreeServiceCallback_ = {
 static const GUID IID_IVisualTreeServiceCallback2_ = {
     0xBAD9EB88, 0xAE77, 0x4397, {0xB9, 0x48, 0x5F, 0xA2, 0xDB, 0x0A, 0x19, 0xEA}
 };
-static const GUID IID_IUIElement_ = {
-    0x676D0BE9, 0xB65C, 0x41C6, {0xBA, 0x40, 0x58, 0xCF, 0x87, 0xF2, 0x01, 0xC1}
-};
 
 typedef uint64_t InstanceHandle;
 
 enum VisualMutationType {
     Add = 0,
     Remove = 1
+};
+
+enum BaseValueSource {
+    BaseValueSourceUnknown = 0
 };
 
 struct SourceInfo {
@@ -60,25 +58,25 @@ struct VisualElement {
     unsigned int NumChildren;
 };
 
-struct IInspectable_ : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE GetIids(ULONG* iidCount, IID** iids) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetRuntimeClassName(void** className) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetTrustLevel(int* trustLevel) = 0;
+struct PropertyChainSource {
+    InstanceHandle Handle;
+    BSTR TargetType;
+    BSTR Name;
+    BaseValueSource Source;
+    SourceInfo SrcInfo;
 };
 
-struct IUIElement_ : public IInspectable_ {
-    virtual HRESULT STDMETHODCALLTYPE get_DesiredSize(void* value) = 0;
-    virtual HRESULT STDMETHODCALLTYPE get_AllowDrop(boolean* value) = 0;
-    virtual HRESULT STDMETHODCALLTYPE put_AllowDrop(boolean value) = 0;
-    virtual HRESULT STDMETHODCALLTYPE get_Opacity(double* value) = 0;
-    virtual HRESULT STDMETHODCALLTYPE put_Opacity(double value) = 0;
-};
-
-struct IXamlDiagnostics_ : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE GetDispatcher(IInspectable_** ppDispatcher) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetUiLayer(IInspectable_** ppLayer) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetApplication(IInspectable_** ppApplication) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetIInspectableFromHandle(InstanceHandle instanceHandle, IInspectable_** ppInstance) = 0;
+struct PropertyChainValue {
+    unsigned int Index;
+    BSTR Type;
+    BSTR DeclaringType;
+    BSTR ValueType;
+    BSTR ItemType;
+    BSTR Value;
+    BOOL Overridden;
+    int64_t MetadataBits;
+    BSTR PropertyName;
+    unsigned int PropertyChainIndex;
 };
 
 struct IVisualTreeServiceCallback : public IUnknown {
@@ -98,6 +96,21 @@ struct IVisualTreeServiceCallback2 : public IVisualTreeServiceCallback {
 struct IVisualTreeService : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE AdviseVisualTreeChange(IVisualTreeServiceCallback* pCallback) = 0;
     virtual HRESULT STDMETHODCALLTYPE UnadviseVisualTreeChange(IVisualTreeServiceCallback* pCallback) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetEnums(unsigned int* pCount, void** ppEnums) = 0;
+    virtual HRESULT STDMETHODCALLTYPE CreateInstance(BSTR typeName, BSTR value, InstanceHandle* pInstanceHandle) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValuesChain(
+        InstanceHandle instanceHandle,
+        unsigned int* pSourceCount,
+        PropertyChainSource** ppPropertySources,
+        unsigned int* pPropertyCount,
+        PropertyChainValue** ppPropertyValues) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProperty(
+        InstanceHandle instanceHandle,
+        InstanceHandle propertyValue,
+        unsigned int propertyIndex) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ClearProperty(
+        InstanceHandle instanceHandle,
+        unsigned int propertyIndex) = 0;
 };
 
 struct IObjectWithSite_ : public IUnknown {
@@ -108,19 +121,82 @@ struct IObjectWithSite_ : public IUnknown {
 static long g_refCount = 0;
 static CRITICAL_SECTION g_cs;
 
-static bool ReadDesiredEnabled() {
+static bool ReadDesiredState(wchar_t* outHex, size_t cap, bool* outEnabled) {
+    *outEnabled = true;
+    wcscpy_s(outHex, cap, L"#00000000");
+
     wchar_t path[MAX_PATH];
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH) == 0)
-        return true;
+        return false;
     wcscat_s(path, L"\\DeskAura\\tb_state.txt");
     FILE* f = nullptr;
     if (_wfopen_s(&f, path, L"r, ccs=UTF-8") != 0 || !f)
-        return true;
+        return false;
     int enabled = 1;
     wchar_t buf[32] = L"#00000000";
-    fwscanf_s(f, L"%d %31ls", &enabled, buf, (unsigned)_countof(buf));
+    if (fwscanf_s(f, L"%d %31ls", &enabled, buf, (unsigned)_countof(buf)) >= 1) {
+        *outEnabled = (enabled != 0);
+        if (buf[0] == L'#') {
+            wcscpy_s(outHex, cap, buf);
+        }
+    }
     fclose(f);
-    return enabled != 0;
+    return true;
+}
+
+static void UpdateElementBrush(IVisualTreeService* vts, InstanceHandle elem, bool enabled, const wchar_t* colorHex) {
+    if (!vts || !elem) return;
+    unsigned int srcCount = 0, propCount = 0;
+    PropertyChainSource* sources = nullptr;
+    PropertyChainValue* props = nullptr;
+
+    HRESULT hr = vts->GetPropertyValuesChain(elem, &srcCount, &sources, &propCount, &props);
+    if (FAILED(hr) || !props) return;
+
+    for (unsigned int i = 0; i < propCount; ++i) {
+        if (!props[i].PropertyName) continue;
+        if (wcscmp(props[i].PropertyName, L"Background") == 0 ||
+            wcscmp(props[i].PropertyName, L"Fill") == 0 ||
+            wcscmp(props[i].PropertyName, L"Stroke") == 0) {
+            if (enabled) {
+                const wchar_t* brushType = L"Windows.UI.Xaml.Media.SolidColorBrush";
+                if (props[i].ValueType && wcsstr(props[i].ValueType, L"Microsoft.UI.Xaml")) {
+                    brushType = L"Microsoft.UI.Xaml.Media.SolidColorBrush";
+                }
+                BSTR bType = SysAllocString(brushType);
+                BSTR bVal = SysAllocString(colorHex);
+                InstanceHandle brushHandle = 0;
+                if (SUCCEEDED(vts->CreateInstance(bType, bVal, &brushHandle)) && brushHandle) {
+                    vts->SetProperty(elem, brushHandle, props[i].Index);
+                }
+                SysFreeString(bType);
+                SysFreeString(bVal);
+            } else {
+                vts->ClearProperty(elem, props[i].Index);
+            }
+        }
+    }
+
+    if (sources) {
+        for (unsigned int i = 0; i < srcCount; ++i) {
+            SysFreeString(sources[i].TargetType);
+            SysFreeString(sources[i].Name);
+            SysFreeString(sources[i].SrcInfo.FileName);
+            SysFreeString(sources[i].SrcInfo.Hash);
+        }
+        CoTaskMemFree(sources);
+    }
+    if (props) {
+        for (unsigned int i = 0; i < propCount; ++i) {
+            SysFreeString(props[i].Type);
+            SysFreeString(props[i].DeclaringType);
+            SysFreeString(props[i].ValueType);
+            SysFreeString(props[i].ItemType);
+            SysFreeString(props[i].Value);
+            SysFreeString(props[i].PropertyName);
+        }
+        CoTaskMemFree(props);
+    }
 }
 
 static bool IsTargetBackgroundName(const wchar_t* name) {
@@ -134,7 +210,6 @@ static bool IsTargetBackgroundName(const wchar_t* name) {
 class DeskAuraTAP : public IObjectWithSite_, public IVisualTreeServiceCallback2 {
     long m_ref = 1;
     IUnknown* m_site = nullptr;
-    IXamlDiagnostics_* m_diag = nullptr;
     IVisualTreeService* m_vts = nullptr;
 
 public:
@@ -145,8 +220,7 @@ public:
             m_vts->Release();
             m_vts = nullptr;
         }
-        if (m_diag) { m_diag->Release(); m_diag = nullptr; }
-        if (m_site) { m_site->Release(); m_site = nullptr; }
+        if (m_site) m_site->Release();
         InterlockedDecrement(&g_refCount);
     }
 
@@ -177,16 +251,18 @@ public:
             m_vts->Release();
             m_vts = nullptr;
         }
-        if (m_diag) { m_diag->Release(); m_diag = nullptr; }
-        if (m_site) { m_site->Release(); m_site = nullptr; }
+        if (m_site) {
+            m_site->Release();
+            m_site = nullptr;
+        }
         if (!pUnkSite) return S_OK;
-
         m_site = pUnkSite;
         m_site->AddRef();
 
-        pUnkSite->QueryInterface(IID_IXamlDiagnostics_, (void**)&m_diag);
-        if (SUCCEEDED(pUnkSite->QueryInterface(IID_IVisualTreeService_, (void**)&m_vts)) && m_vts) {
-            m_vts->AdviseVisualTreeChange(static_cast<IVisualTreeServiceCallback*>(this));
+        IVisualTreeService* vts = nullptr;
+        if (SUCCEEDED(pUnkSite->QueryInterface(IID_IVisualTreeService_, (void**)&vts)) && vts) {
+            m_vts = vts;
+            vts->AdviseVisualTreeChange(static_cast<IVisualTreeServiceCallback*>(this));
         }
         return S_OK;
     }
@@ -200,20 +276,14 @@ public:
         ParentChildRelation,
         VisualElement element,
         VisualMutationType mutationType) override {
-        if (mutationType == Add && m_diag) {
+        if (mutationType == Add && m_vts) {
             const wchar_t* nameStr = element.Name ? element.Name : L"";
             if (IsTargetBackgroundName(nameStr)) {
                 EnterCriticalSection(&g_cs);
-                bool enabled = ReadDesiredEnabled();
-                IInspectable_* insp = nullptr;
-                if (SUCCEEDED(m_diag->GetIInspectableFromHandle(element.Handle, &insp)) && insp) {
-                    IUIElement_* uiElem = nullptr;
-                    if (SUCCEEDED(insp->QueryInterface(IID_IUIElement_, (void**)&uiElem)) && uiElem) {
-                        uiElem->put_Opacity(enabled ? 0.0 : 1.0);
-                        uiElem->Release();
-                    }
-                    insp->Release();
-                }
+                bool enabled = true;
+                wchar_t colorHex[32];
+                ReadDesiredState(colorHex, _countof(colorHex), &enabled);
+                UpdateElementBrush(m_vts, element.Handle, enabled, colorHex);
                 LeaveCriticalSection(&g_cs);
             }
         }
