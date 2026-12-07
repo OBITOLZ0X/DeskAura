@@ -223,6 +223,7 @@ class Dock(QWidget):
         self._dragging = False
         self._press_item_idx = None
         self._hide_progress = 0.0
+        self._apps_open = False
 
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAcceptDrops(True)
@@ -261,7 +262,9 @@ class Dock(QWidget):
 
     def _sync_windows_shell(self):
         if self.cfg.get("layer_mode", "desktop") == "desktop" and self.isVisible():
-            sync_desktop_zorder(int(self.winId()))
+            hwnd = int(self.winId())
+            self._apps_open = has_open_app_windows(hwnd)
+            sync_desktop_zorder(hwnd)
 
     def _is_vertical(self) -> bool:
         return self.cfg.get("position") in ("left", "right")
@@ -301,7 +304,7 @@ class Dock(QWidget):
             if self.cfg.get("layer_mode", "desktop") == "desktop":
                 msg = ctypes.wintypes.MSG.from_address(int(message))
                 if msg.message == WM_WINDOWPOSCHANGING:
-                    if has_open_app_windows(int(self.winId())):
+                    if self._apps_open:
                         wp = ctypes.cast(msg.lParam, ctypes.POINTER(WINDOWPOS)).contents
                         wp.hwndInsertAfter = HWND_BOTTOM
                         wp.flags &= ~SWP_NOZORDER
@@ -753,16 +756,31 @@ def main():
             settings_win[0] = None
             open_settings()
 
-    dock = Dock(cfg, open_settings, sync_settings, app.quit)
-    dock.show()
+    _quitting = [False]
 
-    def _on_quit():
+    def quit_app():
+        if _quitting[0]:
+            return
+        _quitting[0] = True
         dock.win_sync_timer.stop()
         dock.tb_sync_timer.stop()
+        dock.timer.stop()
+        dock.theme_timer.stop()
         dock.tooltip.hide()
+        dock.tooltip.close()
+        if settings_win[0] is not None:
+            settings_win[0].close()
+        dock.hide()
+        dock.close()
+        tray.hide()
+        server.close()
         restore_taskbar_default()
+        QTimer.singleShot(250, app.quit)
 
-    app.aboutToQuit.connect(_on_quit)
+    dock = Dock(cfg, open_settings, sync_settings, quit_app)
+    dock.show()
+
+    app.aboutToQuit.connect(quit_app)
 
     server = QLocalServer(app)
     QLocalServer.removeServer(IPC_NAME)
@@ -846,7 +864,7 @@ def main():
 
     menu.aboutToShow.connect(sync_tray_checks)
     menu.addSeparator()
-    menu.addAction("Quit", app.quit)
+    menu.addAction("Quit", quit_app)
 
     tray.setContextMenu(menu)
     tray.setToolTip(APP_NAME)

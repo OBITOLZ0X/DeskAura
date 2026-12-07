@@ -663,6 +663,15 @@ def _inject_taskbar_tap(cfg: dict):
         return
 
     dll_path = str(TAP_DLL)
+    try:
+        local_tap = Path(os.getenv("LOCALAPPDATA", "")) / APP_NAME / "DeskAuraTaskbarTAP.dll"
+        local_tap.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        if not local_tap.exists() or local_tap.stat().st_size != TAP_DLL.stat().st_size:
+            shutil.copy2(TAP_DLL, local_tap)
+        dll_path = str(local_tap)
+    except Exception:
+        pass
     for idx in range(1, 20):
         hr = init_tap(
             f"VisualDiagConnection{idx}",
@@ -725,11 +734,17 @@ def apply_taskbar_style(cfg: dict):
 
 
 def restore_taskbar_default():
+    global _last_tap_state
     if sys.platform != "win32":
         return
+    _last_tap_state = None
     _inject_taskbar_tap({"tb_enabled": False, "tb_mode": "normal", "tb_opacity": 0, "tb_color": "#000000"})
+    user32 = ctypes.windll.user32
     for h in _taskbar_hwnds():
         _set_window_accent(h, ACCENT_DISABLED, 0, 0)
+        # Prompt Shell_TrayWnd to re-evaluate its native ThemeResource taskbar brush
+        user32.SendNotifyMessageW(w.HWND(h), 0x031A, 0, 0)  # WM_THEMECHANGED
+        user32.RedrawWindow(w.HWND(h), None, None, 0x0001 | 0x0004 | 0x0100)  # RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW
 
 
 # ---------- Startup & Task Manager Sync ----------
