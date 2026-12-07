@@ -57,6 +57,9 @@ DEFAULTS = {
     "bg_opacity": 55,
     "corner_radius": 20,
     "show_tooltips": True,
+    "tooltip_shape": "pill",   # pill | rounded | sharp
+    "tooltip_bg": "auto",      # auto | dark | light | accent | none
+    "tooltip_opacity": 90,
     # Taskbar Aura settings
     "tb_enabled": True,
     "tb_mode": "clear",        # clear | acrylic | blur | opaque
@@ -142,22 +145,46 @@ def save_cfg(cfg: dict):
 class ModernDockTooltip(QWidget):
     """Sleek Windows 11-inspired floating pill label shown when hovering dock icons."""
 
-    def __init__(self):
+    def __init__(self, cfg: dict):
         super().__init__()
-        self.setWindowFlags(
-            Qt.FramelessWindowHint
-            | Qt.ToolTip
-            | Qt.WindowStaysOnTopHint
-            | Qt.WindowDoesNotAcceptFocus
-        )
+        self.cfg = cfg
+        self._layer_mode = None
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self._text = ""
+        self._apply_flags(cfg.get("layer_mode", "desktop"))
 
-    def show_for_rect(self, text: str, icon_global_rect: QRectF, position: str):
+    def _apply_flags(self, layer_mode: str):
+        if layer_mode == self._layer_mode:
+            return
+        self._layer_mode = layer_mode
+        base = Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint
+        if layer_mode != "desktop":
+            base |= Qt.WindowStaysOnTopHint
+        was_vis = self.isVisible()
+        self.setWindowFlags(base)
+        if was_vis:
+            self.show()
+
+    def _sync_zorder(self, dock_hwnd: int):
+        if sys.platform != "win32" or not dock_hwnd or self._layer_mode != "desktop":
+            return
+        user32 = ctypes.windll.user32
+        tt_hwnd = int(self.winId())
+        # Place tooltip immediately above dock_hwnd (below any app window covering the dock)
+        prev = user32.GetWindow(dock_hwnd, 3)  # GW_HWNDPREV
+        if prev == tt_hwnd:
+            return
+        while prev == tt_hwnd:
+            prev = user32.GetWindow(prev, 3)
+        insert_after = prev if prev else 0  # HWND_TOP if dock is at top of non-topmost band
+        user32.SetWindowPos(tt_hwnd, insert_after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
+    def show_for_rect(self, text: str, icon_global_rect: QRectF, position: str, dock_hwnd: int = 0):
         if not text:
             self.hide()
             return
+        self._apply_flags(self.cfg.get("layer_mode", "desktop"))
         self._text = text
         f = self.font()
         f.setFamily("Segoe UI")
@@ -165,7 +192,7 @@ class ModernDockTooltip(QWidget):
         f.setWeight(QFont.Weight.DemiBold) if hasattr(QFont, "Weight") else f.setBold(True)
         self.setFont(f)
         fm = QFontMetrics(f)
-        tw = fm.horizontalAdvance(text) + 24
+        tw = fm.horizontalAdvance(text) + 26
         th = fm.height() + 14
         self.resize(tw, th)
 
@@ -189,16 +216,48 @@ class ModernDockTooltip(QWidget):
         self.move(x, y)
         if not self.isVisible():
             self.show()
+        self._sync_zorder(dock_hwnd)
         self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        shape = self.cfg.get("tooltip_shape", "pill")
+        bg_mode = self.cfg.get("tooltip_bg", "auto")
+        alpha = int(max(20, min(100, int(self.cfg.get("tooltip_opacity", 90)))) * 2.55)
+
+        rad = self.height() / 2.0 if shape == "pill" else (10.0 if shape == "rounded" else 4.0)
         r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
-        p.setPen(QPen(theme.color("tooltip_border"), 1.0))
-        p.setBrush(theme.color("tooltip_bg"))
-        p.drawRoundedRect(r, 10, 10)
-        p.setPen(theme.color("tooltip_fg"))
+
+        if bg_mode == "none":
+            p.setPen(QColor(0, 0, 0, 180))
+            p.drawText(self.rect().adjusted(1, 1, 1, 1), Qt.AlignCenter, self._text)
+            p.setPen(QColor(255, 255, 255) if theme.is_dark() else QColor(15, 23, 42))
+            p.drawText(self.rect(), Qt.AlignCenter, self._text)
+            return
+
+        if bg_mode == "dark":
+            bg = QColor(16, 20, 30, alpha)
+            border = QColor(255, 255, 255, 42)
+            fg = QColor(248, 250, 252)
+        elif bg_mode == "light":
+            bg = QColor(248, 250, 252, alpha)
+            border = QColor(15, 23, 42, 32)
+            fg = QColor(15, 23, 42)
+        elif bg_mode == "accent":
+            bg = QColor(37, 99, 235, alpha)
+            border = QColor(147, 197, 253, 95)
+            fg = QColor(255, 255, 255)
+        else:
+            bg = theme.color("tooltip_bg")
+            bg.setAlpha(alpha)
+            border = theme.color("tooltip_border")
+            fg = theme.color("tooltip_fg")
+
+        p.setPen(QPen(border, 1.0))
+        p.setBrush(bg)
+        p.drawRoundedRect(r, rad, rad)
+        p.setPen(fg)
         p.drawText(self.rect(), Qt.AlignCenter, self._text)
 
 
@@ -218,7 +277,7 @@ class Dock(QWidget):
         self.rects = []
         self.mouse_axis = None
         self.hover_idx = None
-        self.tooltip = ModernDockTooltip()
+        self.tooltip = ModernDockTooltip(cfg)
 
         self._press_global: QPoint | None = None
         self._press_win_pos: QPoint | None = None
@@ -478,6 +537,7 @@ class Dock(QWidget):
             self.cfg["items"][self.hover_idx]["name"],
             global_r,
             self.cfg.get("position", "bottom"),
+            int(self.winId()),
         )
 
     def _draw_backdrop(self, p: QPainter, content_rect: QRectF):

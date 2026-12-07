@@ -526,7 +526,7 @@ class SettingsWindow(QWidget):
         l_size.addWidget(r_gap)
         lay.addWidget(c_size)
 
-        c_bg, l_bg = make_card("Dock Background & Hover Label", "Match Theme follows the selected light/dark appearance.")
+        c_bg, l_bg = make_card("Dock Background", "Match Theme follows the selected light/dark appearance.")
         bg_opts = [
             ("auto", "Match Theme"),
             ("none", "No Background"),
@@ -551,17 +551,48 @@ class SettingsWindow(QWidget):
             lambda v: f"{v} px",
             lambda v: self._set_cfg("corner_radius", v),
         )
-        r_tip, _ = make_toggle_row(
-            "Modern Floating App Name",
-            "Display a sleek Windows 11-style floating label above the hovered icon.",
-            bool(self.cfg.get("show_tooltips", True)),
-            lambda v: self._set_cfg("show_tooltips", v),
-        )
         l_bg.addWidget(seg_bg)
         l_bg.addWidget(r_op)
         l_bg.addWidget(r_rad)
-        l_bg.addWidget(r_tip)
         lay.addWidget(c_bg)
+
+        c_tip, l_tip = make_card("Hover App Name Label", "Customize the floating app name shown when hovering dock icons.")
+        r_tip, _ = make_toggle_row(
+            "Show App Name on Hover",
+            "Display or hide the floating label above/below the hovered icon.",
+            bool(self.cfg.get("show_tooltips", True)),
+            lambda v: self._set_cfg("show_tooltips", v),
+        )
+        tip_shape_opts = [
+            ("pill", "Pill"),
+            ("rounded", "Soft Box"),
+            ("sharp", "Sharp"),
+        ]
+        seg_tshape, _ = make_segmented_options(
+            tip_shape_opts, self.cfg.get("tooltip_shape", "pill"), lambda k: self._set_cfg("tooltip_shape", k)
+        )
+        tip_bg_opts = [
+            ("auto", "Auto"),
+            ("dark", "Dark"),
+            ("light", "Light"),
+            ("accent", "Accent"),
+            ("none", "Text Only"),
+        ]
+        seg_tbg, _ = make_segmented_options(
+            tip_bg_opts, self.cfg.get("tooltip_bg", "auto"), lambda k: self._set_cfg("tooltip_bg", k)
+        )
+        r_top, _, _ = make_slider_row(
+            "Label Background Opacity",
+            "Adjust transparency of the hover label background.",
+            20, 100, int(self.cfg.get("tooltip_opacity", 90)),
+            lambda v: f"{v}%",
+            lambda v: self._set_cfg("tooltip_opacity", v),
+        )
+        l_tip.addWidget(r_tip)
+        l_tip.addWidget(seg_tshape)
+        l_tip.addWidget(seg_tbg)
+        l_tip.addWidget(r_top)
+        lay.addWidget(c_tip)
 
         lay.addStretch(1)
         return page
